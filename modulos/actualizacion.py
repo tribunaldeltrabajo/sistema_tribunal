@@ -15,7 +15,8 @@ from utils.funciones_comunes import redondear, formato_moneda, numero_a_letras, 
 from utils.motor_actualizacion import (
     cargar_todo, calcular_ipc_cer_3, calcular_cer_simple,
     calcular_art55, calcular_bcra, calcular_tasa_activa, calcular_tasa_pasiva,
-    calcular_con_capitalizacion, calcular_ripte_6, texto_detalle_tp
+    calcular_con_capitalizacion, calcular_ripte_6, texto_detalle_tp,
+    evaluar_confiscatoriedad
 )
 
 mostrar_sidebar_navegacion('actualizacion')
@@ -136,6 +137,125 @@ f_ini_c   = st.session_state['act_f_ini_calc']
 f_fin_c   = st.session_state['act_f_fin_calc']
 f_ini_str = f_ini_c.strftime('%d/%m/%Y')
 f_fin_str = f_fin_c.strftime('%d/%m/%Y')
+
+st.markdown("---")
+
+# ═══════════════════════════════════════════════════════════════
+# BLOQUE 0 — COMPARACIÓN LRT (criterio de confiscatoriedad 33%)
+# ═══════════════════════════════════════════════════════════════
+def _pct(v):
+    return f"{v:.2f}".replace('.', ',')
+
+conf = evaluar_confiscatoriedad(r_ta['total'], r['total'])
+if conf['supera']:
+    aplicable_valor = r55['valor_aplica']
+    aplicable_label = f"Art. 55 Ley 27.802 — {r55['label_aplica']}"
+else:
+    aplicable_valor = r_ta['total']
+    aplicable_label = "Tasa Activa BNA (art. 12 inc. 2 LRT)"
+
+st.markdown("**Comparación LRT — criterio de confiscatoriedad**")
+
+principales = sorted([
+    ('IPC + 3% (Art. 276 LCT conf. Art. 54 LML)',                     r['total']),
+    ('Tasa Activa BNA (Art. 12 inc. b LRT conf. Art. 11 Ley 27.348)', r_ta['total']),
+    ('Art. 55 inc. c LML — 67% de IPC + 3%',                          r55['piso_67']),
+    ('Tasa Pasiva BCRA (Art. 55 inc. a LML conf. Res. 45/26 BCRA)',   r55['tasa_pasiva']),
+], key=lambda x: -x[1])
+
+_colores_pos = ['#4a9e9e', '#6a9e7a', '#c8956a', '#9c82ae']
+for _i, (_lbl, _val) in enumerate(principales):
+    _col = _colores_pos[_i] if _i < len(_colores_pos) else '#9c82ae'
+    st.markdown(
+        f"<div style='background:{_col};padding:8px 16px;margin-bottom:4px;"
+        f"display:flex;justify-content:space-between;align-items:center;border-radius:6px'>"
+        f"<span style='font-weight:600;color:white;font-size:13px'>{_lbl}</span>"
+        f"<span style='font-family:monospace;font-size:16px;font-weight:800;color:white'>{formato_moneda(_val)}</span>"
+        f"</div>",
+        unsafe_allow_html=True
+    )
+if r_cer:
+    st.markdown(
+        f"<div style='background:#7b5ea8;padding:8px 16px;margin-bottom:4px;"
+        f"display:flex;justify-content:space-between;align-items:center;border-radius:6px'>"
+        f"<span style='font-weight:600;color:white;font-size:13px'>CER + 3% (valor de referencia inflación)</span>"
+        f"<span style='font-family:monospace;font-size:16px;font-weight:800;color:white'>{formato_moneda(r_cer['total'])}</span>"
+        f"</div>",
+        unsafe_allow_html=True
+    )
+st.markdown("<div style='margin-bottom:16px'></div>", unsafe_allow_html=True)
+
+_color_c = '#c0392b' if conf['supera'] else '#2e7d32'
+_concl = ("SUPERA el umbral del 33% → se aplica el Art. 55 Ley 27.802"
+          if conf['supera'] else
+          "NO supera el umbral del 33% → se aplica la Tasa Activa BNA (art. 12 inc. 2 LRT)")
+_filas55 = ""
+if conf['supera']:
+    for _k, _lbl, _v in [('tasa_pasiva', 'a) Tasa Pasiva BCRA (inc. a)',        r55['tasa_pasiva']),
+                         ('piso',        'c) Piso — 67% de IPC + 3% (inc. c)', r55['piso_67']),
+                         ('techo',       'd) Techo — IPC + 3% (inc. b)',       r55['ipc_3'])]:
+        _b = "font-weight:800" if r55['aplica'] == _k else "font-weight:400"
+        _m = " ◀ aplica" if r55['aplica'] == _k else ""
+        _filas55 += (f"<div style='display:flex;justify-content:space-between;{_b}'>"
+                     f"<span>{_lbl}{_m}</span><span style='font-family:monospace'>{formato_moneda(_v)}</span></div>")
+st.markdown(
+    f"<div style='border:2px solid {_color_c};border-radius:8px;padding:12px 16px;margin-bottom:16px'>"
+    f"<div style='font-weight:700;margin-bottom:6px'>Comparación Tasa Activa vs. IPC + 3%"
+    f"{' (con capitalización art. 770 inc. b CCyC)' if cap_usado else ''}</div>"
+    f"<div style='display:flex;justify-content:space-between'><span>Tasa Activa BNA</span>"
+    f"<span style='font-family:monospace'>{formato_moneda(r_ta['total'])}</span></div>"
+    f"<div style='display:flex;justify-content:space-between'><span>IPC + 3%</span>"
+    f"<span style='font-family:monospace'>{formato_moneda(r['total'])}</span></div>"
+    f"<div style='display:flex;justify-content:space-between'><span>Alcance del mecanismo legal</span>"
+    f"<span style='font-family:monospace'>{conf['alcance_pct']:.2f}%</span></div>"
+    f"<div style='display:flex;justify-content:space-between'><span>Merma</span>"
+    f"<span style='font-family:monospace'>{conf['merma_pct']:.2f}%</span></div>"
+    f"<div style='margin:8px 0;font-weight:700;color:{_color_c}'>{_concl}</div>"
+    f"{_filas55}"
+    f"<div style='margin-top:8px;font-size:1.15rem;font-weight:800;color:{_color_c};display:flex;justify-content:space-between'>"
+    f"<span>RESULTADO APLICABLE</span><span style='font-family:monospace'>{formato_moneda(aplicable_valor)}</span></div>"
+    f"<div style='font-size:12px;color:#666'>{aplicable_label}</div>"
+    f"</div>",
+    unsafe_allow_html=True
+)
+
+with st.expander("Texto comparativo para sentencia"):
+    _mes_ini  = get_mes_nombre(f_ini_c.month).lower()
+    _anio_ini = f_ini_c.year
+    if cap_usado:
+        _pct_tasa = (r_ta['total'] / r_ta['capital_historico'] - 1) * 100
+    else:
+        _pct_tasa = r_ta['tasa_pct']
+    _pct_ipc = r['pct_variacion']
+    if conf['supera']:
+        txt_comp = (
+            f"La confrontación entre la tasa activa del Banco de la Nación Argentina prevista en el "
+            f"artículo 12 de la LRT y la variación del IPC correspondiente al período comprendido "
+            f"entre {_mes_ini} de {_anio_ini} y la fecha evidencia, en el caso, la insuficiencia "
+            f"del mecanismo legal para preservar el contenido económico de la prestación. En efecto, "
+            f"mientras la tasa activa acumuló aproximadamente un {_pct(_pct_tasa)}%, el IPC registrado "
+            f"por el INDEC para idéntico período alcanzó el {_pct(_pct_ipc)}%. "
+            f"Los resultados concretos en el expediente son los siguientes: importe histórico al {f_ini_str}, "
+            f"{formato_moneda(monto_c)}; con aplicación de la tasa activa del Banco de la Nación "
+            f"Argentina (art. 12 inc. 2, LRT), {formato_moneda(r_ta['total'])}; actualizado por IPC con más "
+            f"un tres por ciento (3%) anual, {formato_moneda(r['total'])}. El mecanismo legal alcanza así "
+            f"sólo el {_pct(conf['alcance_pct'])}% del valor actualizado, lo que importa una merma del "
+            f"{_pct(conf['merma_pct'])}%."
+        )
+    else:
+        txt_comp = (
+            f"La confrontación entre la tasa activa del Banco de la Nación Argentina prevista en el "
+            f"artículo 12 de la LRT y la variación del IPC correspondiente al período comprendido "
+            f"entre {_mes_ini} de {_anio_ini} y la fecha no evidencia insuficiencia del mecanismo "
+            f"legal para preservar el contenido económico de la prestación. En efecto, la tasa activa "
+            f"acumuló aproximadamente un {_pct(_pct_tasa)}%, en tanto el IPC registrado por el INDEC "
+            f"para idéntico período alcanzó el {_pct(_pct_ipc)}%, siendo en el caso el mecanismo legal "
+            f"constitucionalmente aceptable. "
+            f"Histórico al {f_ini_str}: {formato_moneda(monto_c)}; "
+            f"Tasa Act. BNA: {formato_moneda(r_ta['total'])}; "
+            f"IPC+3%: {formato_moneda(r['total'])}."
+        )
+    st.text_area("", txt_comp, height=220, key="ta_comp_lrt")
 
 st.markdown("---")
 
@@ -536,6 +656,16 @@ th {{background:#333;color:#fff;font-weight:600;text-align:left}}
 <tr><td>Monto histórico</td><td class="num"><strong>{formato_moneda(monto_c)}</strong></td></tr>
 <tr><td>Período</td><td>{f_ini_str} al {f_fin_str}</td></tr>
 {f"<tr><td>Capitaliza desde demanda</td><td>{f_demanda_usada.strftime('%d/%m/%Y')} (Art. 770 inc. b CCyC)</td></tr>" if cap_usado else ""}
+</table>
+
+<h2>Comparación LRT — criterio de confiscatoriedad (33%)</h2>
+<table>
+<tr><td>Tasa Activa BNA</td><td class="num">{formato_moneda(r_ta['total'])}</td></tr>
+<tr><td>IPC + 3%</td><td class="num">{formato_moneda(r['total'])}</td></tr>
+<tr><td>Alcance del mecanismo legal</td><td class="num">{conf['alcance_pct']:.2f}%</td></tr>
+<tr><td>Merma</td><td class="num">{conf['merma_pct']:.2f}%</td></tr>
+<tr><td colspan="2"><strong>{'SUPERA el umbral del 33% → Art. 55 Ley 27.802' if conf['supera'] else 'NO supera el umbral del 33% → Tasa Activa BNA (art. 12 inc. 2 LRT)'}</strong></td></tr>
+<tr><th>RESULTADO APLICABLE — {aplicable_label}</th><th class="num">{formato_moneda(aplicable_valor)}</th></tr>
 </table>
 
 <h2>1. IPC + 3% SIMPLE (Art. 276 LCT)</h2>
